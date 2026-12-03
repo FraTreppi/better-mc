@@ -15,6 +15,7 @@
     const transport = new MessageChannel();
     const port = transport.port1;
     const folderNames = new Set(['test send emails', 'test send e-mails', 'email di test', 'invii email di prova']);
+    const trackingNames = new Set(['my tracking', 'il mio tracking']);
     const normalize = text => String(text || '').trim().replace(/\s+/g, ' ').toLowerCase();
     function documents(frame, depth = 0) {
         if (!frame || depth > 3) return [];
@@ -60,7 +61,7 @@
             doc.removeEventListener('load', scheduleTick, true);
         }
         watchedDocuments.clear();
-        if (active) delete active.previousDocument;
+        if (active) delete active.contentBeforeClick;
     }
     function navDataReady() {
         const entries = window.ET?.Config?.navData?.entry;
@@ -94,6 +95,8 @@
     function testListingReady() {
         return documents(document.querySelector('#fraContent')).some(doc => {
             if (!loaded(doc)) return false;
+            const breadcrumb = doc.querySelector('#breadcrumbLabel');
+            if (breadcrumb) return folderNames.has(breadcrumbLeaf(breadcrumb));
             if (folderNames.has(normalize(doc.title))) return true;
             // Legacy breadcrumb labels are often bold, rather than headings.
             // Restrict this check to the content frame, never the folder tree.
@@ -101,9 +104,14 @@
                 folderNames.has(normalize(node.textContent)) && node.getClientRects().length > 0 && doc.defaultView.getComputedStyle(node).visibility !== 'hidden');
         });
     }
-    function contentReady() {
+    function breadcrumbLeaf(node) {
+        return normalize(node.textContent.split(/[>›»]/).pop());
+    }
+    function trackingReset() {
         const doc = document.querySelector('#fraContent')?.contentDocument;
-        return loaded(doc) && (doc !== active.previousDocument || testListingReady());
+        const breadcrumb = doc?.querySelector('#breadcrumbLabel');
+        return doc !== active.contentBeforeClick && loaded(doc) &&
+            (breadcrumb ? trackingNames.has(breadcrumbLeaf(breadcrumb)) : trackingNames.has(normalize(doc.title)));
     }
     function testFolder() {
         // Use the native folder label under fraLeftNav. strCurSect and frame
@@ -120,13 +128,22 @@
         if (!active || active.status === 'opened') return;
         try {
             watch();
-            if (testListingReady() || (active.folderClicked && contentReady())) { respond('opened'); return; }
+            if (testListingReady()) { respond('opened'); return; }
             if (active.status === 'error') {
                 if (Date.now() >= active.observeUntil) clean();
                 return;
             }
             if (Date.now() >= active.deadline) { respond('error'); return; }
-            if (active.folderClicked) return;
+            if (active.folderClicked) {
+                // The native startup can replace the content after the first click.
+                if (active.folderRetried || !trackingReset()) return;
+                const folder = testFolder();
+                if (folder) {
+                    active.folderRetried = true;
+                    folder.click();
+                }
+                return;
+            }
             const state = window._NavState;
             const navItem = state?.get?.('curNavItem');
             if (typeof state?.set !== 'function') { stage('email'); return; }
@@ -160,7 +177,7 @@
             stage('folder');
             const folder = testFolder();
             if (folder) {
-                active.previousDocument = document.querySelector('#fraContent')?.contentDocument;
+                active.contentBeforeClick = document.querySelector('#fraContent')?.contentDocument;
                 active.folderClicked = true;
                 stage('content');
                 folder.click();
